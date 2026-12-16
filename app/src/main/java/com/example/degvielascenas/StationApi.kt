@@ -23,6 +23,13 @@ interface StationApi {
     suspend fun catalogCreateStation(@Body request: CatalogStationInput): StationDto
     @PUT("api/admin/catalog/stations/{id}")
     suspend fun catalogEditStation(@Path("id") id: Long, @Body request: CatalogStationInput): StationDto
+    @GET("api/admin/catalog/stations/{id}/offers")
+    suspend fun catalogStationOffers(@Path("id") id: Long): List<AdminStationOffer>
+    @POST("api/admin/catalog/stations/{id}/offers")
+    suspend fun catalogAddOffer(@Path("id") id: Long, @Body request: AdminOfferCreate)
+    @PUT("api/admin/catalog/stations/{id}/offers/{offerId}/active")
+    suspend fun catalogSetOfferActive(@Path("id") id: Long, @Path("offerId") offerId: Long,
+        @Body request: AdminOfferStatus)
     @GET("api/admin/catalog/promotions")
     suspend fun catalogPromotions(): List<PromotionDto>
     @POST("api/admin/catalog/promotions")

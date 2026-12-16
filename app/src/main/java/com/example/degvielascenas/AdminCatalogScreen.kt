@@ -64,14 +64,19 @@ fun AdminCatalogScreen(promotionsMode: Boolean, onBack: () -> Unit) {
     }
     fun back() { if (!busy) { if (editing) { editing = false; error = null } else onBack() } }
     BackHandler(enabled = true) { back() }
-    fun submit(action: suspend () -> Unit) {
+    fun submit(closeEditor: Boolean = true, action: suspend () -> Unit) {
         if (busy) return
         busy = true; error = null; message = null
         scope.launch {
             try {
-                action(); editing = false; delete = null; message = "Izmaiņas saglabātas."; revision++
+                action(); if (closeEditor) editing = false; delete = null; message = "Izmaiņas saglabātas."; revision++
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = catalogError(e); delete = null }
+            catch (e: Exception) {
+                error = if (!closeEditor && (e as? HttpException)?.code() == 409)
+                    "Degvielas piedāvājums jau pastāv, ir mainīts vai to nevar deaktivizēt. Atjaunojiet datus."
+                else catalogError(e)
+                delete = null
+            }
             finally { busy = false }
         }
     }
@@ -82,13 +87,13 @@ fun AdminCatalogScreen(promotionsMode: Boolean, onBack: () -> Unit) {
             else { if (station == null) "Pievienot DUS" else "Rediģēt DUS" }
         } else title, style = MaterialTheme.typography.headlineSmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
-        message?.let { if (!editing) Text(it, color = MaterialTheme.colorScheme.primary) }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
         if (editing) {
             if (promotionsMode) CatalogPromotionForm(promotion, !busy) { request ->
                 val id = promotion?.id
                 submit { if (id == null) api.catalogCreatePromotion(request) else api.catalogEditPromotion(id, request) }
-            } else CatalogStationForm(station, types, !busy) { request ->
+            } else CatalogStationForm(station, types, !busy, revision, { action -> submit(false, action) }) { request ->
                 val id = station?.id
                 submit { if (id == null) { api.catalogCreateStation(request) } else { api.catalogEditStation(id, request) }; Unit }
             }
@@ -158,7 +163,8 @@ private fun CatalogField(value: String, change: (String) -> Unit, label: String,
 
 private data class FuelDraft(val type: FuelTypeDto, val name: String, val price: String)
 @Composable
-private fun CatalogStationForm(station: StationDto?, types: List<FuelTypeDto>, enabled: Boolean, save: (CatalogStationInput) -> Unit) {
+private fun CatalogStationForm(station: StationDto?, types: List<FuelTypeDto>, enabled: Boolean, revision: Int,
+    manageFuel: (suspend () -> Unit) -> Unit, save: (CatalogStationInput) -> Unit) {
     var name by remember(station?.id) { mutableStateOf(station?.name.orEmpty()) }
     var brand by remember(station?.id) { mutableStateOf(station?.brand.orEmpty()) }
     var address by remember(station?.id) { mutableStateOf(station?.address.orEmpty()) }
@@ -179,7 +185,7 @@ private fun CatalogStationForm(station: StationDto?, types: List<FuelTypeDto>, e
             Box {
                 OutlinedButton(onClick = { menu = true }, enabled = enabled) { Text("+ Pievienot degvielas veidu") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    types.forEach { type -> DropdownMenuItem(text = { Text(type.name + " (" + type.code + ")") }, onClick = { drafts = drafts + FuelDraft(type, type.name, ""); menu = false }) }
+                    types.filter { type -> drafts.none { it.type.id == type.id } }.forEach { type -> DropdownMenuItem(text = { Text(type.name + " (" + type.code + ")") }, onClick = { drafts = drafts + FuelDraft(type, type.name, ""); menu = false }) }
                 }
             }
             drafts.forEachIndexed { index, draft ->
@@ -191,7 +197,9 @@ private fun CatalogStationForm(station: StationDto?, types: List<FuelTypeDto>, e
                     }
                 }
             }
-        } else Text("Esošie degvielas piedāvājumi un cenu vēsture netiks mainīti.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            AdminStationFuelEditor(station.id, types, enabled, revision, manageFuel)
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = enabled, modifier = Modifier.fillMaxWidth(), onClick = {
             val x = lat.trim().replace(',', '.').toDoubleOrNull(); val y = lon.trim().replace(',', '.').toDoubleOrNull()
