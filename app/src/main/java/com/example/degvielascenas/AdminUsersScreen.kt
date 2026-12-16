@@ -24,6 +24,7 @@ import java.time.format.DateTimeFormatter
 
 data class AdminUserItem(val id: Long, val username: String, val email: String, val role: String, val createdAt: String)
 data class AdminUserPage(val items: List<AdminUserItem>, val hasNext: Boolean)
+data class AdminRoleChange(val role: String, val expectedRole: String, val confirmed: Boolean)
 data class AdminUserEdit(val username: String, val email: String, val password: String?)
 data class AdminFavoriteItem(val id: Long, val kind: String, val title: String, val detail: String?, val recordedAt: String, val action: String)
 data class AdminFavoritePage(val items: List<AdminFavoriteItem>, val hasNext: Boolean)
@@ -99,6 +100,7 @@ fun AdminUsersScreen(viewer: AuthUserDto, onBack: () -> Unit) {
 private fun AdminUserDetail(viewer: AuthUserDto, user: AdminUserItem, onBack: () -> Unit, onChanged: () -> Unit) {
     var history by remember(user.id) { mutableStateOf(false) }
     var edit by remember(user.id) { mutableStateOf(false) }
+    var changeRole by remember(user.id) { mutableStateOf(false) }
     var delete by remember(user.id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
@@ -115,6 +117,7 @@ private fun AdminUserDetail(viewer: AuthUserDto, user: AdminUserItem, onBack: ()
         catch (e: Exception) { error = adminError(e) }
     }
     if (history) { ProfilePriceHistoryScreen(viewer, onBack = { history = false }, targetUser = user); return }
+    if (changeRole) AdminRoleDialog(user, onDismiss = { changeRole = false }, onSaved = { changeRole = false; onChanged() })
     if (edit) AdminEditDialog(user, onDismiss = { edit = false }, onSaved = { edit = false; onChanged() })
     if (delete) AlertDialog(onDismissRequest = { if (!deleting) delete = false }, title = { Text("Dzēst kontu?") },
         text = { Column { Text("Tiks dzēsts konts un tā izlase. Cenu vēsture tiks saglabāta bez autora."); deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
@@ -135,6 +138,9 @@ private fun AdminUserDetail(viewer: AuthUserDto, user: AdminUserItem, onBack: ()
                     Text("Reģistrēts: ${adminDate(user.createdAt)}", style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+        if (user.id != viewer.id && user.role in listOf("REPORTER", "ADMIN")) item {
+            OutlinedButton(onClick = { changeRole = true }, modifier = Modifier.fillMaxWidth()) { Text("Mainīt lietotāja lomu") }
         }
         if (user.role == "REPORTER") item {
             Button(onClick = { edit = true }, modifier = Modifier.fillMaxWidth()) { Text("Rediģēt kontu / mainīt paroli") }
@@ -208,4 +214,39 @@ private fun AdminEditDialog(user: AdminUserItem?, onDismiss: () -> Unit, onSaved
             finally { busy = false }
         } }) { Text(if (busy) "Saglabā..." else "Saglabāt") } },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Atcelt") } })
+}
+
+@Composable
+private fun AdminRoleDialog(user: AdminUserItem, onDismiss: () -> Unit, onSaved: () -> Unit) {
+    var role by remember(user.id) { mutableStateOf(user.role) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Mainīt lietotāja lomu") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(user.username, fontWeight = FontWeight.Bold)
+            listOf("REPORTER" to "Cenu ziņotājs", "ADMIN" to "Sistēmas pārvaldnieks").forEach { (value, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = role == value, onClick = { role = value }, enabled = !busy)
+                    Text(label)
+                }
+            }
+            Text("Pēc lomas maiņas lietotājam būs jāpieslēdzas atkārtoti.", style = MaterialTheme.typography.bodySmall)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(enabled = !busy && role != user.role, onClick = {
+            busy = true; error = null
+            scope.launch {
+                try {
+                    ApiClient.stationApi.adminChangeRole(user.id, AdminRoleChange(role, user.role, true))
+                    onSaved()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = if ((e as? HttpException)?.code() == 409) "Loma jau mainīta vai konts ir aizsargāts. Atjaunojiet sarakstu." else adminError(e) }
+                finally { busy = false }
+            }
+        }) { Text(if (busy) "Saglabā..." else "Apstiprināt") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Atcelt") } }
+    )
 }

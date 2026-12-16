@@ -48,6 +48,9 @@ interface StationApi {
     @PUT("api/admin/users/{id}")
     suspend fun adminUpdate(@Path("id") id: Long, @Body request: AdminUserEdit)
 
+    @PUT("api/admin/users/{id}/role")
+    suspend fun adminChangeRole(@Path("id") id: Long, @Body request: AdminRoleChange)
+
     @DELETE("api/admin/users/{id}")
     suspend fun adminDelete(@Path("id") id: Long)
 
