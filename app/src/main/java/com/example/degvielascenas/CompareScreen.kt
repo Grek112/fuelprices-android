@@ -119,6 +119,7 @@ fun CompareScreen() {
     var sortMenuOpen by remember { mutableStateOf(false) }
     var filterDialogOpen by remember { mutableStateOf(false) }
     var selectedBrands by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var searchText by rememberSaveable { mutableStateOf("") }
 
     fun updateGps() {
         val fineAllowed = ContextCompat.checkSelfPermission(
@@ -184,7 +185,7 @@ fun CompareScreen() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            loadingError = "Neizdevās ielādēt DUS: ${e.message}"
+            loadingError = stationLoadErrorMessage(e)
         } finally {
             loading = false
         }
@@ -219,14 +220,15 @@ fun CompareScreen() {
 
     val results = remember(
         stations, stationPrices, selectedFuel, liters, consumption,
-        userLocation, nearbyOnly, selectedBrands, sortBy
+        userLocation, nearbyOnly, selectedBrands, sortBy, searchText
     ) {
         if (!validLiters) {
             emptyList()
         } else {
             val selectedVolume = liters!!
             val matches = stations.mapNotNull { station ->
-                if (selectedBrands.isNotEmpty() && station.brand !in selectedBrands) {
+                if (!matchesStationSearch(station, searchText) ||
+                    (selectedBrands.isNotEmpty() && station.brand?.trim() !in selectedBrands)) {
                     return@mapNotNull null
                 }
                 val current = stationPrices[station.id].orEmpty()
@@ -452,6 +454,19 @@ fun CompareScreen() {
         }
 
         item {
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { searchText = it; showAll = false },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Meklēt DUS vai adresi") },
+                singleLine = true,
+                trailingIcon = if (searchText.isNotEmpty()) {
+                    { TextButton(onClick = { searchText = ""; showAll = false }) { Text("✕") } }
+                } else null
+            )
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -551,10 +566,13 @@ fun CompareScreen() {
             item { Text("Ievadi derīgu degvielas daudzumu.") }
         } else if (results.isEmpty()) {
             item {
-                Text("Nav atrasta neviena atbilstoša DUS ar norādīto degvielu un cenu.")
+                Text(if (failedPriceRequests > 0) "Daļu cenu neizdevās ielādēt. Mēģiniet vēlreiz."
+                    else "Nav atrasta neviena atbilstoša DUS ar norādīto degvielu un cenu.")
                 TextButton(onClick = {
                     nearbyOnly = false
                     selectedBrands = emptySet()
+                    searchText = ""
+                    showAll = false
                 }) { Text("Notīrīt filtrus") }
             }
         } else {

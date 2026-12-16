@@ -29,6 +29,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
+import com.google.android.gms.maps.model.LatLngBounds
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import android.os.SystemClock
@@ -50,13 +70,18 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.sp
+
+internal fun stationLoadErrorMessage(error: Exception): String = when (error) {
+    is java.io.IOException -> "Nav savienojuma ar serveri."
+    is HttpException -> "Servera kļūda (${error.code()})."
+    else -> "Neizdevās ielādēt DUS datus."
+}
 
 private fun calculateDistanceMeters(
     userLatitude: Double,
@@ -112,6 +137,31 @@ fun MapScreen(
     var selectedFuelCode by remember {
         mutableStateOf<String?>(null)
     }
+
+    var searchText by remember { mutableStateOf("") }
+    var selectedBrand by remember { mutableStateOf<String?>(null) }
+    var catalogLoading by remember { mutableStateOf(true) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
+    var failedFuelLoads by remember { mutableStateOf(0) }
+    var catalogReload by remember { mutableStateOf(0) }
+    val focusManager = LocalFocusManager.current
+    var filterPanelHeightPx by remember { mutableStateOf(0) }
+    val filterPanelHeight = with(LocalDensity.current) { filterPanelHeightPx.toDp() }
+
+    val brands = remember(stations) {
+        stations.mapNotNull { it.brand?.trim()?.takeIf(String::isNotBlank) }
+            .distinct().sorted()
+    }
+    val visibleStations = remember(stations, stationFuels, selectedFuelCode, selectedBrand, searchText) {
+        stations.filter { station ->
+            matchesStationSearch(station, searchText) &&
+                (selectedBrand == null || station.brand?.trim() == selectedBrand) &&
+                (selectedFuelCode == null || stationFuels[station.id].orEmpty().any {
+                    it.fuelType.code == selectedFuelCode
+                })
+        }
+    }
+    val hasFilters = searchText.isNotBlank() || selectedBrand != null || selectedFuelCode != null
 
     // Fuel options in "Citi" come from station_fuels, not a hardcoded list.
     // Only types assigned to at least one station appear in the menu.
@@ -254,90 +304,64 @@ fun MapScreen(
     // LOAD STATIONS FROM SPRING BOOT
     // -------------------------------------------------
 
-    LaunchedEffect(Unit) {
-
-        Log.d(
-            "FuelApi",
-            "Starting station loading..."
-        )
-
+    LaunchedEffect(catalogReload) {
+        catalogLoading = true
+        catalogError = null
+        failedFuelLoads = 0
         try {
-
-            val loadedStations =
-                ApiClient.stationApi.getStations()
-
+            val loadedStations = ApiClient.stationApi.getStations()
             stations = loadedStations
-
-            val pricesMap =
-                mutableMapOf<Long, List<CurrentPriceDto>>()
-
-            loadedStations.forEach { station ->
-                try {
-
-                    val prices =
-                        ApiClient.stationApi.getStationPrices(
-                            station.id
-                        )
-
-                    pricesMap[station.id] = prices
-
-                } catch (e: Exception) {
-
-                    Log.e(
-                        "FuelApi",
-                        "Failed to load prices for ${station.name}",
-                        e
-                    )
-
-                    pricesMap[station.id] = emptyList()
-                }
+            val semaphore = Semaphore(6)
+            // Load the assortment first: filtering does not depend on prices.
+            val fuels = coroutineScope {
+                loadedStations.map { station ->
+                    async {
+                        val list = try {
+                            semaphore.withPermit { ApiClient.stationApi.getStationFuels(station.id) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e("FuelApi", "Failed to load fuels for ${station.name}", e)
+                            null
+                        }
+                        station.id to list
+                    }
+                }.awaitAll()
             }
-
-            stationPrices = pricesMap
-
-            val fuelsMap = mutableMapOf<Long, List<StationFuelDto>>()
-
-            loadedStations.forEach { station ->
-                try {
-                    fuelsMap[station.id] =
-                        ApiClient.stationApi.getStationFuels(station.id)
-                } catch (e: Exception) {
-                    Log.e("FuelApi", "Failed to load fuels for ${station.name}", e)
-                    fuelsMap[station.id] = emptyList()
-                }
+            stationFuels = fuels.mapNotNull { (id, list) -> list?.let { id to it } }.toMap()
+            failedFuelLoads = fuels.count { it.second == null }
+            catalogLoading = false
+            stationPrices = coroutineScope {
+                loadedStations.map { station ->
+                    async {
+                        val list = try {
+                            semaphore.withPermit { ApiClient.stationApi.getStationPrices(station.id) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e("FuelApi", "Failed to load prices for ${station.name}", e)
+                            emptyList<CurrentPriceDto>()
+                        }
+                        station.id to list
+                    }
+                }.awaitAll().toMap()
             }
-
-            stationFuels = fuelsMap
-
-            Log.d(
-                "FuelApi",
-                "Stations loaded: ${loadedStations.size}"
-            )
-
-            loadedStations.forEach { station ->
-
-                Log.d(
-                    "FuelApi",
-                    "Station: ${station.name}, " +
-                            "brand=${station.brand}, " +
-                            "lat=${station.latitude}, " +
-                            "lon=${station.longitude}"
-                )
-            }
-
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-
-            Log.e(
-                "FuelApi",
-                "Failed to load stations",
-                e
-            )
+            Log.e("FuelApi", "Failed to load stations", e)
+            catalogError = stationLoadErrorMessage(e)
+        } finally {
+            catalogLoading = false
         }
     }
 
     LaunchedEffect(stations, stationToOpenId) {
         val requested = stations.firstOrNull { it.id == stationToOpenId }
         if (requested != null) {
+            searchText = ""
+            selectedBrand = null
+            selectedFuelCode = null
             selectedStation = requested
             cameraPositionState.move(
                 CameraUpdateFactory.newLatLngZoom(
@@ -495,6 +519,28 @@ fun MapScreen(
         }
     }
 
+    fun showMatches() {
+        focusManager.clearFocus()
+        if (visibleStations.isEmpty()) return
+        coroutineScope.launch {
+            try {
+                val update = if (visibleStations.size == 1) {
+                    val station = visibleStations.first()
+                    CameraUpdateFactory.newLatLngZoom(LatLng(station.latitude, station.longitude), 16f)
+                } else {
+                    val bounds = LatLngBounds.builder()
+                    visibleStations.forEach { bounds.include(LatLng(it.latitude, it.longitude)) }
+                    CameraUpdateFactory.newLatLngBounds(bounds.build(), 72)
+                }
+                cameraPositionState.animate(update)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("FuelApi", "Could not fit search results", e)
+            }
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -514,74 +560,146 @@ fun MapScreen(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = cameraPositionState,
             properties = mapProperties,
-            uiSettings = mapUiSettings
+            uiSettings = mapUiSettings,
+            contentPadding = PaddingValues(top = if (filterPanelHeightPx > 0) filterPanelHeight else 144.dp)
         ) {
 
-            stations
-                .filter { station ->
-                    selectedFuelCode == null ||
-                            stationFuels[station.id].orEmpty().any { fuel ->
-                                fuel.fuelType.code == selectedFuelCode
-                            }
+            visibleStations.forEach { station ->
+                key(station.id) {
+
+                    val selectedPrice =
+                        selectedFuelCode?.let { fuelCode ->
+
+                            stationPrices[station.id]
+                                ?.firstOrNull { price ->
+                                    price.stationFuel
+                                        .fuelType
+                                        .code == fuelCode
+                                }
+                        }
+
+                    val markerPriceText =
+                        selectedPrice?.let {
+                            String.format(
+                                "%.3f €",
+                                it.price
+                            )
+                        }
+
+                    StationMapMarker(
+                        station = station,
+                        detailLevel = stationMarkerDetailLevel,
+                        priceText = markerPriceText,
+                        onClick = {
+                            selectedStation = station
+                        }
+                    )
                 }
-                .forEach { station ->
-
-                val selectedPrice =
-                    selectedFuelCode?.let { fuelCode ->
-
-                        stationPrices[station.id]
-                            ?.firstOrNull { price ->
-                                price.stationFuel
-                                    .fuelType
-                                    .code == fuelCode
-                            }
-                    }
-
-                val markerPriceText =
-                    selectedPrice?.let {
-                        String.format(
-                            "%.3f €",
-                            it.price
-                        )
-                    }
-
-                StationMapMarker(
-                    station = station,
-                    detailLevel = stationMarkerDetailLevel,
-                    priceText = markerPriceText,
-                    onClick = {
-                        selectedStation = station
-                    }
-                )
             }
         }
 
-        FuelFilterBar(
-            selectedFuelCode = selectedFuelCode,
-            otherFuelOptions = otherFuelOptions,
-
-            onFuelSelected = { code ->
-
-                selectedFuelCode =
-                    if (selectedFuelCode == code) {
-                        null
-                    } else {
-                        code
-                    }
-            },
-
-            onClearFilter = {
-                selectedFuelCode = null
-            },
-
+        Surface(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(
-                    top = 12.dp,
-                    start = 12.dp,
-                    end = 12.dp
+                .onSizeChanged { filterPanelHeightPx = it.height }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val searchBackground = Color(0xFFF2F3F4)
+                TextField(
+                    value = searchText,
+                    onValueChange = { searchText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Meklēt DUS vai adresi", maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (searchText.isNotEmpty()) {
+                        { IconButton(onClick = { searchText = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Notīrīt meklējumu")
+                        } }
+                    } else null,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = searchBackground,
+                        unfocusedContainerColor = searchBackground,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { showMatches() })
                 )
-        )
+                FuelFilterBar(
+                    selectedFuelCode = selectedFuelCode,
+                    otherFuelOptions = otherFuelOptions,
+                    onFuelSelected = { code ->
+                        selectedFuelCode = if (selectedFuelCode == code) null else code
+                        focusManager.clearFocus()
+                    },
+                    onClearFilter = { selectedFuelCode = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    embedded = true,
+                    extraFilters = {
+                        var brandMenuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            FilterChip(
+                                selected = selectedBrand != null,
+                                onClick = { brandMenuOpen = true; focusManager.clearFocus() },
+                                label = { Text(selectedBrand ?: "Tīkls ▾", maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 90.dp)) }
+                            )
+                            DropdownMenu(expanded = brandMenuOpen, onDismissRequest = { brandMenuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Visi DUS tīkli") }, onClick = {
+                                    selectedBrand = null; brandMenuOpen = false
+                                })
+                                brands.forEach { brand ->
+                                    DropdownMenuItem(text = { Text(if (brand == selectedBrand) "✓ $brand" else brand) },
+                                        onClick = { selectedBrand = brand; brandMenuOpen = false })
+                                }
+                            }
+                        }
+                    }
+                )
+                if (catalogLoading || catalogError != null || failedFuelLoads > 0 || hasFilters || visibleStations.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = when {
+                                catalogLoading -> "Ielādē DUS..."
+                                catalogError != null -> catalogError.orEmpty()
+                                failedFuelLoads > 0 -> "Neizdevās ielādēt daļu degvielas datu."
+                                visibleStations.isEmpty() -> "Nav atrasta neviena atbilstoša DUS."
+                                else -> "${visibleStations.size} DUS"
+                            },
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (!catalogLoading && (catalogError != null || failedFuelLoads > 0)) {
+                            TextButton(onClick = { catalogReload++ }) { Text("Atkārtot") }
+                        } else if (!catalogLoading && hasFilters && visibleStations.isNotEmpty()) {
+                            TextButton(onClick = { showMatches() }) { Text("Rādīt") }
+                        }
+                        if (hasFilters) {
+                            TextButton(onClick = {
+                                searchText = ""
+                                selectedBrand = null
+                                selectedFuelCode = null
+                                focusManager.clearFocus()
+                            }) { Text("Notīrīt") }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     selectedStation?.let { station ->
@@ -1003,7 +1121,9 @@ fun FuelFilterBar(
     otherFuelOptions: List<Pair<String, String>>,
     onFuelSelected: (String) -> Unit,
     onClearFilter: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    embedded: Boolean = false,
+    extraFilters: @Composable () -> Unit = {}
 ) {
     var otherMenuExpanded by remember { mutableStateOf(false) }
     val otherSelected = otherFuelOptions.any { (code, _) ->
@@ -1012,17 +1132,18 @@ fun FuelFilterBar(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(if (embedded) 0.dp else 24.dp),
+        shadowElevation = if (embedded) 0.dp else 6.dp,
         color = Color.White
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .padding(horizontal = if (embedded) 0.dp else 8.dp, vertical = if (embedded) 0.dp else 4.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            extraFilters()
             FuelFilterChip(
                 title = "95",
                 code = "PETROL_95",
