@@ -105,6 +105,12 @@ interface StationApi {
         @Body request: PriceRequestDto
     ): CurrentPriceDto
 
+    @GET("api/promotions/{id}/image")
+    suspend fun promotionImage(@Path("id") id: Long): okhttp3.ResponseBody
+
+    @GET("api/admin/catalog/promotions/{id}/image")
+    suspend fun adminPromotionImage(@Path("id") id: Long): okhttp3.ResponseBody
+
     @GET("api/promotions")
     suspend fun getPromotions(): List<PromotionDto>
 

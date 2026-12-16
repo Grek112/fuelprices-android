@@ -21,8 +21,7 @@ private fun normalizeFuelBrand(value: String?): String =
         .replace('ž', 'z')
 
 /**
- * Promotions currently have a brand, but no station_id.
- * Let users choose a station of that brand instead of guessing.
+ * Station-specific promotions use the exact catalogue ID. Network offers show a station picker.
  */
 @Composable
 fun PromotionStationPicker(
@@ -51,9 +50,12 @@ fun PromotionStationPicker(
     }
 
     val brand = normalizeFuelBrand(promotion.brand)
+    val scopeIds = promotion.scopedStationIds()
+    var query by remember(promotion.id) { mutableStateOf("") }
     val matches = stations
-        .filter { normalizeFuelBrand(it.brand) == brand }
+        .filter { if (scopeIds.isNotEmpty()) it.id in scopeIds && normalizeFuelBrand(it.brand) == brand else normalizeFuelBrand(it.brand) == brand }
         .sortedBy { it.name }
+    val visible = matches.filter { matchesStationSearch(it, query) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -66,13 +68,18 @@ fun PromotionStationPicker(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Akcija nav piesaistīta konkrētai DUS datubāzē. " +
-                        "Izvēlies ${promotion.brand} staciju kartē. " +
-                        "Pārbaudi akcijas nosacījumus pirms apmeklējuma.",
+                    text = if (scopeIds.isNotEmpty()) "Akcija ir spēkā izvēlētajās DUS."
+                    else "Izvēlies ${promotion.brand} staciju kartē. Pārbaudi akcijas nosacījumus pirms apmeklējuma.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(12.dp))
 
+                if (!loading && error == null && matches.size > 1) {
+                    OutlinedTextField(value = query, onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text("Nosaukums vai adrese") })
+                    Spacer(Modifier.height(8.dp))
+                }
                 when {
                     loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     error != null -> Text(
@@ -80,13 +87,14 @@ fun PromotionStationPicker(
                         color = MaterialTheme.colorScheme.error
                     )
                     matches.isEmpty() -> Text(
-                        text = "Šī zīmola DUS mūsu kartē nav atrastas."
+                        text = if (scopeIds.isNotEmpty()) "Piesaistītās DUS nav atrastas." else "Šī zīmola DUS mūsu kartē nav atrastas."
                     )
+                    visible.isEmpty() -> Text("Nav atrasta neviena atbilstoša DUS.")
                     else -> LazyColumn(
-                        modifier = Modifier.heightIn(max = 300.dp),
+                        modifier = Modifier.heightIn(max = 220.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(matches, key = { it.id }) { station ->
+                        items(visible, key = { it.id }) { station ->
                             TextButton(
                                 onClick = { onOpenStation(station.id) },
                                 modifier = Modifier.fillMaxWidth()

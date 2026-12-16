@@ -1,6 +1,14 @@
 package com.example.degvielascenas
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.foundation.layout.*
@@ -24,7 +32,8 @@ data class CatalogFuelInput(val fuelTypeId: Long, val displayName: String, val p
 data class CatalogStationInput(val name: String, val brand: String, val address: String,
     val latitude: Double, val longitude: Double, val fuels: List<CatalogFuelInput>)
 data class CatalogPromotionInput(val title: String, val brand: String, val category: String,
-    val description: String?, val validUntil: String?, val active: Boolean)
+    val description: String?, val validUntil: String?, val active: Boolean,
+    val imageAction: String = "KEEP", val imageBase64: String? = null, val stationIds: List<Long> = emptyList())
 
 private fun catalogError(e: Exception): String = when ((e as? HttpException)?.code()) {
     400 -> "Pārbaudiet ievadītos datus."
@@ -56,7 +65,7 @@ fun AdminCatalogScreen(promotionsMode: Boolean, onBack: () -> Unit) {
     LaunchedEffect(revision) {
         loading = true; error = null
         try {
-            if (promotionsMode) promotionList = api.catalogPromotions()
+            if (promotionsMode) { promotionList = api.catalogPromotions(); stationList = api.getStations() }
             else { stationList = api.getStations(); types = api.catalogFuelTypes() }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = catalogError(e) }
@@ -90,7 +99,7 @@ fun AdminCatalogScreen(promotionsMode: Boolean, onBack: () -> Unit) {
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
         if (editing) {
-            if (promotionsMode) CatalogPromotionForm(promotion, !busy) { request ->
+            if (promotionsMode) CatalogPromotionForm(promotion, stationList, !busy && !loading, { revision++ }) { request ->
                 val id = promotion?.id
                 submit { if (id == null) api.catalogCreatePromotion(request) else api.catalogEditPromotion(id, request) }
             } else CatalogStationForm(station, types, !busy, revision, { action -> submit(false, action) }) { request ->
@@ -123,6 +132,8 @@ fun AdminCatalogScreen(promotionsMode: Boolean, onBack: () -> Unit) {
                             Column(Modifier.padding(12.dp)) {
                                 Text(p.title, style = MaterialTheme.typography.titleMedium)
                                 Text(p.brand + " · " + (if (p.active) "Aktīva" else "Neaktīva"), style = MaterialTheme.typography.bodySmall)
+                                if (p.scopedStationIds().size > 1) Text("Izvēlētas DUS: ${p.scopedStationIds().size}", style = MaterialTheme.typography.bodySmall)
+                                else p.stationName?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                 p.validUntil?.let { Text("Derīga līdz: $it") }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(enabled = !busy, onClick = { promotion = p; editing = true; error = null; message = null }) { Text("Rediģēt") }
@@ -221,9 +232,17 @@ private fun CatalogStationForm(station: StationDto?, types: List<FuelTypeDto>, e
 }
 
 @Composable
-private fun CatalogPromotionForm(promotion: PromotionDto?, enabled: Boolean, save: (CatalogPromotionInput) -> Unit) {
+private fun CatalogPromotionForm(promotion: PromotionDto?, stations: List<StationDto>, enabled: Boolean, reload: () -> Unit, save: (CatalogPromotionInput) -> Unit) {
     var title by remember(promotion?.id) { mutableStateOf(promotion?.title.orEmpty()) }
     var brand by remember(promotion?.id) { mutableStateOf(promotion?.brand.orEmpty()) }
+    var stationIds by remember(promotion?.id) { mutableStateOf(promotion?.scopedStationIds().orEmpty()) }
+    var brandMenu by remember { mutableStateOf(false) }
+    var stationMenu by remember { mutableStateOf(false) }
+    val brands = stations.mapNotNull { it.brand?.trim()?.takeIf(String::isNotBlank) }
+        .distinctBy { it.lowercase(java.util.Locale.ROOT) }.sortedBy { it.lowercase(java.util.Locale.ROOT) }
+    val brandValid = brands.any { it.equals(brand, ignoreCase = true) }
+    val matchingStations = stations.filter { it.brand?.equals(brand, ignoreCase = true) == true }.sortedBy { it.name }
+    val selectedStations = matchingStations.filter { it.id in stationIds }
     var category by remember(promotion?.id) { mutableStateOf(promotion?.category ?: "DEGVIELA") }
     var desc by remember(promotion?.id) { mutableStateOf(promotion?.description.orEmpty()) }
     var until by remember(promotion?.id) { mutableStateOf(promotion?.validUntil.orEmpty()) }
@@ -231,31 +250,97 @@ private fun CatalogPromotionForm(promotion: PromotionDto?, enabled: Boolean, sav
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var imageAction by remember(promotion?.id) { mutableStateOf("KEEP") }
+    var imageBytes by remember(promotion?.id) { mutableStateOf<ByteArray?>(null) }
+    var imageBusy by remember(promotion?.id) { mutableStateOf(false) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            imageBusy = true
+            error = null
+            scope.launch {
+                try {
+                    imageBytes = preparePromotionImage(context, uri)
+                    imageAction = "REPLACE"
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = "Neizdevās nolasīt attēlu. Izvēlieties citu attēlu." }
+                finally { imageBusy = false }
+            }
+        }
+    }
     val categories = mapOf("DEGVIELA" to "Degviela", "VEIKALS" to "Veikals", "AUTOMAZGATAVA" to "Automazgātava")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CatalogField(title, { title = it }, "Akcijas nosaukums", enabled)
-        CatalogField(brand, { brand = it }, "DUS tīkls", enabled)
+        Text("DUS tīkls", style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { brandMenu = true }, enabled = enabled && brands.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (brandValid) "$brand ▾" else "Izvēlēties DUS tīklu ▾")
+            }
+            DropdownMenu(expanded = brandMenu, onDismissRequest = { brandMenu = false }) {
+                brands.forEach { name -> DropdownMenuItem(text = { Text(name) }, onClick = {
+                    if (!name.equals(brand, ignoreCase = true)) stationIds = emptySet()
+                    brand = name; brandMenu = false; error = null
+                }) }
+            }
+        }
+        if (!brandValid && brand.isNotBlank()) Text("Iepriekš norādīts: $brand. Izvēlieties tīklu no kataloga.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (brands.isEmpty()) TextButton(onClick = reload, enabled = enabled) { Text("Atjaunot DUS sarakstu") }
+        Text("Akcijas darbības vietas", style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { stationMenu = true }, enabled = enabled && brandValid, modifier = Modifier.fillMaxWidth()) {
+                Text(if (stationIds.isEmpty()) "Visā DUS tīklā ▾" else "Izvēlētas DUS: ${stationIds.size} ▾")
+            }
+            if (stationMenu) PromotionCatalogStationDialog(
+                brand = brand,
+                stations = matchingStations,
+                selectedIds = stationIds,
+                onDismiss = { stationMenu = false },
+                onSelect = { ids -> stationIds = ids; stationMenu = false; error = null }
+            )
+        }
+        selectedStations.forEach { Text("${it.name} — ${it.address.orEmpty()}", style = MaterialTheme.typography.bodySmall) }
+        if (selectedStations.size != stationIds.size) Text("Dažas izvēlētās DUS nav pieejamas.", color = MaterialTheme.colorScheme.error)
         Box {
             OutlinedButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Kategorija: " + (categories[category] ?: category) + " ▾") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { categories.forEach { (code, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { category = code; menu = false }) } }
         }
         CatalogField(desc, { desc = it }, "Apraksts (neobligāts)", enabled, single = false)
-        CatalogField(until, { until = it }, "Derīga līdz (GGGG-MM-DD, neobligāts)", enabled)
+        PromotionExpiryField(until, enabled) { until = it; error = null }
+        Text("Akcijas attēls (neobligāts)", style = MaterialTheme.typography.titleSmall)
+        if (imageAction == "REPLACE") {
+            val preview = remember(imageBytes) {
+                imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            }
+            preview?.let { Image(it.asImageBitmap(), "Akcijas attēls", Modifier.promotionBannerFrame(), contentScale = ContentScale.Fit) }
+        } else if (imageAction == "KEEP" && promotion != null && hasUploadedPromotionImage(promotion)) {
+            PromotionUploadedImage(promotion, Modifier.promotionBannerFrame(), admin = true, contentScale = ContentScale.Fit) {
+                Text("Neizdevās ielādēt attēlu.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = enabled && !imageBusy, modifier = Modifier.fillMaxWidth()) {
+            Text(if (imageBytes != null || (imageAction == "KEEP" && promotion?.let(::hasUploadedPromotionImage) == true)) "Mainīt attēlu" else "Izvēlēties attēlu")
+        }
+        if (imageAction == "REPLACE" || (imageAction == "KEEP" && promotion?.let(::hasUploadedPromotionImage) == true)) {
+            TextButton(onClick = { imageAction = "REMOVE"; imageBytes = null }, enabled = enabled && !imageBusy) { Text("Noņemt attēlu") }
+        }
+        if (imageBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Aktīva akcija", Modifier.weight(1f)); Switch(checked = active, onCheckedChange = { active = it }, enabled = enabled)
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(enabled = enabled, modifier = Modifier.fillMaxWidth(), onClick = {
+        Button(enabled = enabled && !imageBusy, modifier = Modifier.fillMaxWidth(), onClick = {
             error = when {
-                title.isBlank() || brand.isBlank() || category !in categories -> "Aizpildiet obligātos laukus."
-                until.isNotBlank() && !Regex("\\d{4}-\\d{2}-\\d{2}").matches(until.trim()) -> "Ievadiet datumu formātā GGGG-MM-DD."
+                title.isBlank() || !brandValid || category !in categories -> "Aizpildiet obligātos laukus."
+                selectedStations.size != stationIds.size -> "Izvēlieties derīgas DUS."
+                until.isNotBlank() && parsePromotionDate(until) == null -> "Izvēlieties derīgu datumu."
                 else -> null
             }
             if (error == null) confirm = true
         }) { Text("Saglabāt akciju") }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Saglabāt akciju?") }, text = { Text(title) },
-        confirmButton = { TextButton(onClick = { confirm = false; save(CatalogPromotionInput(title.trim(), brand.trim(), category, desc.trim().ifBlank { null }, until.trim().ifBlank { null }, active)) }) { Text("Apstiprināt") } },
+        confirmButton = { TextButton(onClick = { confirm = false; save(CatalogPromotionInput(title.trim(), brand.trim(), category, desc.trim().ifBlank { null }, until.trim().ifBlank { null }, active, imageAction, imageBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }, stationIds.sorted())) }) { Text("Apstiprināt") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Atcelt") } })
 }
 

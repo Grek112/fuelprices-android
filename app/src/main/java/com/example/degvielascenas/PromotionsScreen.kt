@@ -1,6 +1,5 @@
 package com.example.degvielascenas
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -16,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -130,35 +128,15 @@ fun PromotionsScreen(
 }
 
 @Composable
-private fun PromotionCard(
+internal fun PromotionCard(
     promotion: PromotionDto,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onOpenPromotion: () -> Unit
 ) {
 
-    val imageRes = when {
-        promotion.brand.contains("circle k", true) ->
-            R.drawable.station_circle_k
-
-        promotion.brand.contains("neste", true) ->
-            R.drawable.station_neste
-
-        promotion.brand.contains("vir", true) ->
-            R.drawable.station_virsi
-
-        promotion.brand.contains("viada", true) ->
-            R.drawable.station_viada
-
-        promotion.brand.contains("kool", true) ->
-            R.drawable.station_kool
-
-        promotion.brand.contains("strauj", true) ->
-            R.drawable.station_straujupite
-
-        else -> null
-    }
-
+    val uploaded = hasUploadedPromotionImage(promotion)
+    var showImage by remember(promotion.id, promotion.imageName) { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPromotion),
         shape = RoundedCornerShape(16.dp),
@@ -166,6 +144,13 @@ private fun PromotionCard(
             containerColor = Color.White
         )
     ) {
+        if (uploaded) {
+            Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp).promotionBannerFrame(), contentAlignment = Alignment.Center) {
+                PromotionUploadedImage(promotion, Modifier.fillMaxSize().clickable { showImage = true }, contentScale = ContentScale.Fit) {
+                    Text("Attēls nav pieejams", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -189,6 +174,9 @@ private fun PromotionCard(
                     }
                 }
 
+                if (promotion.scopedStationIds().size > 1) Text("Izvēlētas DUS: ${promotion.scopedStationIds().size}", style = MaterialTheme.typography.bodySmall)
+                else promotion.stationName?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                promotion.stationAddress?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Spacer(Modifier.height(6.dp))
 
                 Text(
@@ -225,17 +213,12 @@ private fun PromotionCard(
                 }
             }
 
-            if (imageRes != null) {
-                Image(
-                    painter = painterResource(imageRes),
-                    contentDescription = promotion.brand,
-                    modifier = Modifier
-                        .width(112.dp)
-                        .height(130.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Crop
-                )
-            }
+
         }
     }
+    if (showImage) AlertDialog(onDismissRequest = { showImage = false },
+        title = { Text(promotion.title) },
+        text = { PromotionUploadedImage(promotion, Modifier.fillMaxWidth().height(280.dp), contentScale = ContentScale.Fit) {
+            Text("Attēls nav pieejams")
+        } }, confirmButton = { TextButton(onClick = { showImage = false }) { Text("Aizvērt") } })
 }

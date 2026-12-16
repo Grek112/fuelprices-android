@@ -165,40 +165,12 @@ fun FavoritesScreen(
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
                         items(savedPromotions, key = { it.id }) { promotion ->
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenPromotion(promotion) },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(promotion.brand, fontWeight = FontWeight.Bold)
-                                        Text(promotion.title, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            promotion.description.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.Gray
-                                        )
-                                        promotion.validUntil?.let {
-                                            Text("Līdz $it", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            text = "Apskatīt zīmola DUS kartē ›",
-                                            color = MaterialTheme.colorScheme.primary,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                    IconButton(onClick = { onTogglePromotion(promotion.id) }) {
-                                        Text("♥", color = Color(0xFFE53935), fontSize = 26.sp)
-                                    }
-                                }
-                            }
+                            PromotionCard(
+                                promotion = promotion,
+                                isFavorite = true,
+                                onToggleFavorite = { onTogglePromotion(promotion.id) },
+                                onOpenPromotion = { onOpenPromotion(promotion) }
+                            )
                         }
                     }
                 }

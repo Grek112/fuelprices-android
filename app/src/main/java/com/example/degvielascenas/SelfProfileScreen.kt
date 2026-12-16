@@ -100,14 +100,15 @@ fun SelfProfileEditScreen(user: AuthUserDto, passwordMode: Boolean, onBack: () -
         if (passwordMode) {
             SelfPasswordField("Jaunā parole", next, {next=it}, !loading)
             SelfPasswordField("Atkārtojiet jauno paroli", confirm, {confirm=it}, !loading)
-            Text("Vismaz 12 rakstzīmes, ne vairāk kā 72 UTF-8 baiti.", style=MaterialTheme.typography.bodySmall)
+            Text("Parolei jāsatur vismaz 12 rakstzīmes.", style=MaterialTheme.typography.bodySmall)
         }
         Text("Pēc saglabāšanas būs jāpieslēdzas vēlreiz.", style=MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color=MaterialTheme.colorScheme.error) }
         Button(onClick = {
             error = when {
                 current.isEmpty() -> "Ievadiet pašreizējo paroli."
-                passwordMode && (next.length < 12 || next.toByteArray(Charsets.UTF_8).size > 72) -> "Nederīgs jaunās paroles garums."
+                passwordMode && next.length < 12 -> "Parolei jāsatur vismaz 12 rakstzīmes."
+                passwordMode && next.toByteArray(Charsets.UTF_8).size > 72 -> "Jaunā parole ir pārāk gara."
                 passwordMode && next != confirm -> "Paroles nesakrīt."
                 passwordMode && next == current -> "Izvēlieties citu paroli."
                 !passwordMode && name.trim().length !in 3..100 -> "Lietotājvārdam jābūt 3–100 rakstzīmes garam."
