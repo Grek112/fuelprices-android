@@ -299,8 +299,8 @@ fun StationOcrScreen(
 
     val selectedFuels = stationFuels.filter { checked[it.id] == true }
     val parsedRows = selectedFuels.mapNotNull { fuel ->
-        val value = entered[fuel.id].orEmpty().trim().replace(',', '.').toDoubleOrNull()
-        if (value != null && value.isFinite() && value in 0.30..5.00) {
+        val value = parseFuelPrice(entered[fuel.id].orEmpty())
+        if (value != null) {
             fuel to value
         } else null
     }
@@ -371,10 +371,7 @@ fun StationOcrScreen(
         stationFuels.forEach { fuel ->
             val value = entered[fuel.id].orEmpty()
             val isChecked = checked[fuel.id] == true
-            val numericValue = value.trim().replace(',', '.').toDoubleOrNull()
-            val invalid = isChecked && (
-                numericValue == null || !numericValue.isFinite() || numericValue !in 0.30..5.00
-            )
+            val invalid = isChecked && parseFuelPrice(value) == null
 
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -415,15 +412,15 @@ fun StationOcrScreen(
                         isError = invalid,
                         enabled = !isReading && !isSaving
                     )
-                    if (ocrWarning[fuel.id] != null) {
+                    if (recognized[fuel.id] == true) {
                         Text(
-                            ocrWarning[fuel.id].orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
+                            "Pārbaudiet datus pirms saglabāšanas.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                     if (invalid) {
-                        Text("Ievadiet cenu robežās 0.30–5.00 €", color = MaterialTheme.colorScheme.error)
+                        Text(PRICE_INPUT_ERROR, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -222,6 +224,7 @@ fun MapScreen(
     var priceUpdateError by remember {
         mutableStateOf<String?>(null)
     }
+    var manualPriceSaving by remember { mutableStateOf(false) }
 
     var userLatitude by remember {
         mutableStateOf<Double?>(null)
@@ -689,49 +692,16 @@ fun MapScreen(
 
 
             onUpdatePrice = { price ->
-
                 if (!isLoggedIn) {
                     selectedStation = null
                     onLoginRequired()
                 } else {
-
-                    val lat = userLatitude
-                    val lon = userLongitude
-                    val accuracy = userLocationAccuracy
-
-                    when {
-                        lat == null || lon == null || accuracy == null -> {
-                            locationValidationMessage =
-                                "Neizdevās noteikt atrašanās vietu"
-                        }
-
-                        accuracy > 100f -> {
-                            locationValidationMessage =
-                                "Atrašanās vietas precizitāte nav pietiekama"
-                        }
-
-                        else -> {
-                            val distance = calculateDistanceMeters(
-                                userLatitude = lat,
-                                userLongitude = lon,
-                                stationLatitude = station.latitude,
-                                stationLongitude = station.longitude
-                            )
-
-                            if (distance > 300f) {
-                                locationValidationMessage =
-                                    "Cenu var atjaunināt tikai atrodoties līdz 300 m no DUS"
-                            } else {
-                                locationValidationMessage = null
-                                priceToEdit = price
-                                newPriceText = price.price.toString()
-                            }
-                        }
-                    }
+                    locationValidationMessage = null
+                    priceUpdateError = null
+                    priceToEdit = price
+                    newPriceText = price.price.toString()
                 }
             },
-
-
 
             onOpenOcr = {
                 if (!isLoggedIn) {
@@ -782,149 +752,102 @@ fun MapScreen(
         )
     }
 
-    if (priceToEdit != null) {
-
+    priceToEdit?.let { editedPrice ->
         androidx.compose.material3.AlertDialog(
-
             onDismissRequest = {
-                priceToEdit = null
-                priceUpdateError = null
+                if (!manualPriceSaving) {
+                    priceToEdit = null
+                    priceUpdateError = null
+                }
             },
-
-            title = {
-                androidx.compose.material3.Text(
-                    text = "Atjaunināt cenu"
-                )
-            },
-
+            title = { Text("Atjaunināt cenu") },
             text = {
-
-                androidx.compose.foundation.layout.Column {
-
-                    androidx.compose.material3.Text(
-                        text = priceToEdit!!.stationFuel.displayName
-                    )
-
-                    androidx.compose.foundation.layout.Spacer(
-                        modifier = Modifier.height(12.dp)
-                    )
-
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(editedPrice.stationFuel.displayName)
                     androidx.compose.material3.OutlinedTextField(
                         value = newPriceText,
-
-                        onValueChange = {
-                            newPriceText = it
-                        },
-
-                        label = {
-                            androidx.compose.material3.Text(
-                                "Jaunā cena (€)"
-                            )
-                        },
-
-                        singleLine = true
+                        onValueChange = { newPriceText = it; priceUpdateError = null },
+                        label = { Text("Jaunā cena (€)") },
+                        singleLine = true,
+                        enabled = !manualPriceSaving,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        isError = priceUpdateError != null
                     )
-
-                    if (priceUpdateError != null) {
-
-                        androidx.compose.foundation.layout.Spacer(
-                            modifier = Modifier.height(8.dp)
-                        )
-
-                        androidx.compose.material3.Text(
-                            text = priceUpdateError!!
-                        )
-                    }
+                    priceUpdateError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (manualPriceSaving) androidx.compose.material3.LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
-
             confirmButton = {
-
-                androidx.compose.material3.TextButton(
-
-                    onClick = {
-
-                        val newPrice =
-                            newPriceText
-                                .replace(",", ".")
-                                .toDoubleOrNull()
-
-                        if (newPrice == null || newPrice <= 0) {
-
-                            priceUpdateError =
-                                "Ievadiet korektu cenu"
-
-                        } else {
-
-                            val editedPrice = priceToEdit
-
-                            if (editedPrice != null) {
-
-                                coroutineScope.launch {
-
-                                    try {
-
-                                        ApiClient.stationApi.updatePrice(
-                                            stationFuelId = editedPrice.stationFuel.id,
-                                            request = PriceRequestDto(
-                                                price = newPrice,
-                                                latitude = userLatitude,
-                                                longitude = userLongitude,
-                                                accuracyMeters = userLocationAccuracy?.toDouble()
-                                            )
-                                        )
-
-                                        // Снова получаем цены из PostgreSQL
-                                        val station = selectedStation
-
-                                        if (station != null) {
-
-                                            selectedPrices =
-                                                ApiClient.stationApi
-                                                    .getStationPrices(
-                                                        station.id
-                                                    )
-                                        }
-
-                                        priceToEdit = null
-                                        priceUpdateError = null
-
-                                    } catch (e: Exception) {
-
-                                        Log.e(
-                                            "FuelApi",
-                                            "Failed to update price",
-                                            e
-                                        )
-
-                                        priceUpdateError =
-                                            "Neizdevās atjaunināt cenu"
-                                    }
-                                }
+                TextButton(enabled = !manualPriceSaving, onClick = confirm@{
+                    val price = parseFuelPrice(newPriceText)
+                    if (price == null) {
+                        priceUpdateError = PRICE_INPUT_ERROR
+                        return@confirm
+                    }
+                    val station = selectedStation
+                    if (station == null || station.id != editedPrice.stationFuel.station.id) {
+                        priceUpdateError = "Izvēlētais degvielas veids šajā DUS nav pieejams."
+                        return@confirm
+                    }
+                    if (!isLoggedIn) {
+                        priceUpdateError = "Lūdzu, pieslēdzieties savam kontam."
+                        return@confirm
+                    }
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                        != PackageManager.PERMISSION_GRANTED) {
+                        priceUpdateError = "Nepieciešama precīzas atrašanās vietas atļauja."
+                        return@confirm
+                    }
+                    manualPriceSaving = true
+                    priceUpdateError = null
+                    coroutineScope.launch {
+                        try {
+                            val location = withTimeoutOrNull(20_000L) { getFreshOcrLocation(fusedLocationClient) }
+                            val gpsError = priceLocationError(location, station)
+                            if (gpsError != null || location == null) {
+                                priceUpdateError = gpsError ?: "Neizdevās noteikt atrašanās vietu."
+                                return@launch
                             }
+                            val saved = ApiClient.stationApi.updatePrice(
+                                stationFuelId = editedPrice.stationFuel.id,
+                                request = PriceRequestDto(
+                                    price = price,
+                                    latitude = location.latitude,
+                                    longitude = location.longitude,
+                                    accuracyMeters = location.accuracy.toDouble(),
+                                    stationId = station.id,
+                                    confirmed = true
+                                )
+                            )
+                            val refreshed = (selectedPrices.filterNot { it.stationFuel.id == saved.stationFuel.id } + saved)
+                                .sortedBy { it.stationFuel.id }
+                            if (selectedStation?.id == station.id) selectedPrices = refreshed
+                            stationPrices = stationPrices.toMutableMap().apply {
+                                val previous = get(station.id).orEmpty()
+                                put(station.id, (previous.filterNot { it.stationFuel.id == saved.stationFuel.id } + saved)
+                                    .sortedBy { it.stationFuel.id })
+                            }
+                            priceToEdit = null
+                            priceUpdateError = null
+                            locationValidationMessage = "Cena atjaunināta."
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e("FuelApi", "Failed to update price", e)
+                            priceUpdateError = priceSubmissionError(e)
+                        } finally {
+                            manualPriceSaving = false
                         }
                     }
-                ) {
-                    androidx.compose.material3.Text(
-                        "Saglabāt"
-                    )
-                }
+                }) { Text("Apstiprināt un saglabāt") }
             },
-
             dismissButton = {
-
-                androidx.compose.material3.TextButton(
-
-                    onClick = {
-                        priceToEdit = null
-                        priceUpdateError = null
-                    }
-
-                ) {
-                    androidx.compose.material3.Text(
-                        "Atcelt"
-                    )
-                }
+                TextButton(enabled = !manualPriceSaving, onClick = {
+                    priceToEdit = null
+                    priceUpdateError = null
+                }) { Text("Atcelt") }
             }
         )
     }
@@ -966,31 +889,17 @@ fun MapScreen(
                         }
 
                         val location = try {
-                            getFreshOcrLocation(fusedLocationClient)
+                            withTimeoutOrNull(20_000L) { getFreshOcrLocation(fusedLocationClient) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             null
                         }
 
-                        if (location == null || !location.hasAccuracy() ||
-                            location.accuracy > 100f ||
-                            (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000L > 30_000L
-                        ) {
+                        val gpsError = priceLocationError(location, station)
+                        if (gpsError != null || location == null) {
                             return@save StationOcrSaveResult(
-                                errorMessage = "Neizdevās iegūt aktuālu GPS ar precizitāti līdz 100 m."
-                            )
-                        }
-
-                        val distance = calculateDistanceMeters(
-                            userLatitude = location.latitude,
-                            userLongitude = location.longitude,
-                            stationLatitude = station.latitude,
-                            stationLongitude = station.longitude
-                        )
-                        if (distance > 300f) {
-                            return@save StationOcrSaveResult(
-                                errorMessage = "Cenu var saglabāt tikai līdz 300 m no DUS."
+                                errorMessage = gpsError ?: "Neizdevās noteikt atrašanās vietu."
                             )
                         }
 
@@ -1004,19 +913,16 @@ fun MapScreen(
                                         price = price,
                                         latitude = location.latitude,
                                         longitude = location.longitude,
-                                        accuracyMeters = location.accuracy.toDouble()
+                                        accuracyMeters = location.accuracy.toDouble(),
+                                        stationId = station.id,
+                                        confirmed = true
                                     )
                                 )
                                 saved.add(fuel.id)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: HttpException) {
-                                failure = when (e.code()) {
-                                    400 -> "Serveris noraidīja cenu vai GPS datus."
-                                    401 -> "Sesija beigusies. Pieslēdzieties vēlreiz."
-                                    403 -> "Serveris neatļāva cenu maiņu (GPS vai konta tiesības)."
-                                    else -> "Servera kļūda: HTTP ${e.code()}."
-                                }
+                                failure = priceSubmissionError(e)
                                 break
                             } catch (e: Exception) {
                                 failure = "Savienojuma kļūda: ${e.localizedMessage ?: "nezināma kļūda"}"
@@ -1031,6 +937,8 @@ fun MapScreen(
                                 stationPrices = stationPrices.toMutableMap().apply {
                                     put(station.id, freshPrices)
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 Log.w("FuelApi", "Prices saved, but screen refresh failed", e)
                             }
@@ -1041,6 +949,32 @@ fun MapScreen(
             }
         }
     }
+}
+
+private fun priceSubmissionError(error: Exception): String = when (error) {
+    is HttpException -> when (error.code()) {
+        400 -> "Serveris noraidīja cenu vai GPS datus."
+        401 -> "Sesija beigusies. Pieslēdzieties vēlreiz."
+        403 -> "Serveris neatļāva cenu maiņu (GPS vai konta tiesības)."
+        404 -> "DUS vai degvielas veids nav pieejams."
+        else -> "Servera kļūda (${error.code()})."
+    }
+    is java.io.IOException -> "Nav savienojuma ar serveri."
+    else -> "Neizdevās atjaunināt cenu."
+}
+
+private fun priceLocationError(location: Location?, station: StationDto): String? {
+    if (location == null) return "Neizdevās noteikt atrašanās vietu."
+    val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+    if (age < 0 || age > 30_000_000_000L) return "Neizdevās iegūt aktuālu atrašanās vietu."
+    if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 0f..100f)
+        return "Atrašanās vietas precizitāte nav pietiekama (līdz 100 m)."
+    if (!location.latitude.isFinite() || location.latitude !in -90.0..90.0 ||
+        !location.longitude.isFinite() || location.longitude !in -180.0..180.0)
+        return "Neizdevās noteikt atrašanās vietu."
+    val distance = calculateDistanceMeters(location.latitude, location.longitude, station.latitude, station.longitude)
+    if (!distance.isFinite() || distance > 300f) return "Cenu var saglabāt tikai līdz 300 m no DUS."
+    return null
 }
 
 private suspend fun getFreshOcrLocation(
