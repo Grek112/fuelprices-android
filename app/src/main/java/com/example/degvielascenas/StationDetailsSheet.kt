@@ -23,10 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,9 +31,7 @@ fun StationDetailsSheet(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     prices: List<CurrentPriceDto>,
-    priceHistory: List<PriceHistoryDto>,
-    historyLoading: Boolean,
-    historyError: String?,
+    availableFuels: List<StationFuelDto>,
     pricesLoading: Boolean,
     pricesError: String?,
     distanceMeters: Float?,
@@ -397,75 +391,11 @@ fun StationDetailsSheet(
             // PRICE HISTORY
             // -------------------------------------------------
 
-            Text(
-                text = "Cenu vēsture",
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold
+            StationPriceStatistics(
+                stationId = station.id,
+                availableFuels = availableFuels,
+                currentPrices = prices
             )
-
-            Spacer(
-                modifier = Modifier.height(12.dp)
-            )
-
-            when {
-
-                historyLoading -> {
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                historyError != null -> {
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFFF5F5F5)
-                    ) {
-
-                        Text(
-                            text = historyError,
-                            modifier = Modifier.padding(20.dp),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-
-                priceHistory.isEmpty() -> {
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(125.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFFF5F5F5)
-                    ) {
-
-                        Box(
-                            contentAlignment = Alignment.Center
-                        ) {
-
-                            Text(
-                                text = "Cenu vēsture vēl nav pieejama",
-                                color = Color.Gray
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-
-                    PriceHistoryChart(
-                        history = priceHistory
-                    )
-                }
-            }
 
             Spacer(
                 modifier = Modifier.height(20.dp)
@@ -776,213 +706,5 @@ private fun getStationImage(brand: String?): Int? {
             R.drawable.station_straujupite
 
         else -> null
-    }
-}
-
-@Composable
-private fun PriceHistoryChart(
-    history: List<PriceHistoryDto>
-) {
-
-    val sortedHistory =
-        history.sortedBy { it.recordedAt }
-
-    if (sortedHistory.isEmpty()) {
-        return
-    }
-
-    val prices = sortedHistory.map { it.price }
-
-    val minPrice = prices.minOrNull() ?: return
-    val maxPrice = prices.maxOrNull() ?: return
-
-    val range =
-        if (maxPrice - minPrice < 0.001) {
-            0.01
-        } else {
-            maxPrice - minPrice
-        }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFF5F7F5)
-    ) {
-
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement =
-                    Arrangement.SpaceBetween
-            ) {
-
-                Text(
-                    text = "Pēdējās 7 dienas",
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "%.3f €",
-                        sortedHistory.last().price
-                    ),
-                    color = Color(0xFF087F3D),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(
-                modifier = Modifier.height(16.dp)
-            )
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(150.dp)
-            ) {
-
-                val leftPadding = 10.dp.toPx()
-                val rightPadding = 10.dp.toPx()
-                val topPadding = 10.dp.toPx()
-                val bottomPadding = 10.dp.toPx()
-
-                val chartWidth =
-                    size.width -
-                            leftPadding -
-                            rightPadding
-
-                val chartHeight =
-                    size.height -
-                            topPadding -
-                            bottomPadding
-
-                // horizontal grid lines
-                for (i in 0..4) {
-
-                    val y =
-                        topPadding +
-                                chartHeight * i / 4f
-
-                    drawLine(
-                        color = Color(0xFFDADADA),
-                        start = Offset(
-                            leftPadding,
-                            y
-                        ),
-                        end = Offset(
-                            size.width - rightPadding,
-                            y
-                        ),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                }
-
-                val points =
-                    sortedHistory.mapIndexed { index, item ->
-
-                        val x =
-                            if (sortedHistory.size == 1) {
-                                size.width / 2f
-                            } else {
-                                leftPadding +
-                                        chartWidth *
-                                        index /
-                                        (sortedHistory.size - 1).toFloat()
-                            }
-
-                        val normalized =
-                            ((item.price - minPrice) / range)
-                                .toFloat()
-
-                        val y =
-                            topPadding +
-                                    chartHeight *
-                                    (1f - normalized)
-
-                        Offset(
-                            x = x,
-                            y = y
-                        )
-                    }
-
-                if (points.size >= 2) {
-
-                    val path = Path()
-
-                    path.moveTo(
-                        points.first().x,
-                        points.first().y
-                    )
-
-                    points.drop(1).forEach { point ->
-
-                        path.lineTo(
-                            point.x,
-                            point.y
-                        )
-                    }
-
-                    drawPath(
-                        path = path,
-                        color = Color(0xFF149447),
-                        style = Stroke(
-                            width = 3.dp.toPx()
-                        )
-                    )
-                }
-
-                points.forEach { point ->
-
-                    drawCircle(
-                        color = Color(0xFF149447),
-                        radius = 5.dp.toPx(),
-                        center = point
-                    )
-
-                    drawCircle(
-                        color = Color.White,
-                        radius = 2.dp.toPx(),
-                        center = point
-                    )
-                }
-            }
-
-            Spacer(
-                modifier = Modifier.height(8.dp)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement =
-                    Arrangement.SpaceBetween
-            ) {
-
-                sortedHistory.forEach { item ->
-
-                    val date =
-                        try {
-                            LocalDateTime
-                                .parse(item.recordedAt)
-                                .format(
-                                    DateTimeFormatter.ofPattern(
-                                        "dd.MM"
-                                    )
-                                )
-                        } catch (e: Exception) {
-                            ""
-                        }
-
-                    Text(
-                        text = date,
-                        fontSize = 10.sp,
-                        color = Color.Gray
-                    )
-                }
-            }
-        }
     }
 }

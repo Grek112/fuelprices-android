@@ -203,18 +203,6 @@ fun MapScreen(
         mutableStateOf<List<CurrentPriceDto>>(emptyList())
     }
 
-    var selectedPriceHistory by remember {
-        mutableStateOf<List<PriceHistoryDto>>(emptyList())
-    }
-
-    var historyLoading by remember {
-        mutableStateOf(false)
-    }
-
-    var historyError by remember {
-        mutableStateOf<String?>(null)
-    }
-
     var pricesLoading by remember {
         mutableStateOf(false)
     }
@@ -480,45 +468,6 @@ fun MapScreen(
         }
     }
 
-    LaunchedEffect(selectedStation?.id) {
-
-        val station = selectedStation
-
-        if (station == null) {
-            selectedPriceHistory = emptyList()
-            return@LaunchedEffect
-        }
-
-        historyLoading = true
-        historyError = null
-
-        try {
-
-            selectedPriceHistory =
-                ApiClient.stationApi.getPriceHistory(station.id)
-
-            Log.d(
-                "FuelApi",
-                "History loaded for ${station.name}: ${selectedPriceHistory.size}"
-            )
-
-        } catch (e: Exception) {
-
-            Log.e(
-                "FuelApi",
-                "Failed to load price history",
-                e
-            )
-
-            selectedPriceHistory = emptyList()
-            historyError = "Neizdevās ielādēt cenu vēsturi"
-
-        } finally {
-
-            historyLoading = false
-        }
-    }
-
     fun showMatches() {
         focusManager.clearFocus()
         if (visibleStations.isEmpty()) return
@@ -730,9 +679,7 @@ fun MapScreen(
             pricesError = pricesError,
             distanceMeters = distanceToStation,
             locationMessage = locationValidationMessage,
-            priceHistory = selectedPriceHistory,
-            historyLoading = historyLoading,
-            historyError = historyError,
+            availableFuels = stationFuels[station.id].orEmpty(),
 
             onDismiss = {
 
@@ -1084,7 +1031,6 @@ fun MapScreen(
                                 stationPrices = stationPrices.toMutableMap().apply {
                                     put(station.id, freshPrices)
                                 }
-                                selectedPriceHistory = ApiClient.stationApi.getPriceHistory(station.id)
                             } catch (e: Exception) {
                                 Log.w("FuelApi", "Prices saved, but screen refresh failed", e)
                             }

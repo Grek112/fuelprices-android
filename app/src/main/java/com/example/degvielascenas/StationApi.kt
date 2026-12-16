@@ -91,7 +91,9 @@ interface StationApi {
 
     @GET("api/stations/{stationId}/price-history")
     suspend fun getPriceHistory(
-        @Path("stationId") stationId: Long
+        @Path("stationId") stationId: Long,
+        @retrofit2.http.Query("days") days: Int = 7,
+        @retrofit2.http.Query("stationFuelId") stationFuelId: Long? = null
     ): List<PriceHistoryDto>
 
     @POST("api/station-fuels/{stationFuelId}/price")
