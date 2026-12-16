@@ -38,6 +38,8 @@ fun StationMapMarker(
 
         "viada" -> Color(0xFFE53935)
 
+        "straujupite", "straujupīte" -> Color(0xFFFFC107)
+
         else -> Color(0xFF008A4B)
     }
 
