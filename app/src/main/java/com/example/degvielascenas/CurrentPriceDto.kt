@@ -4,7 +4,8 @@ data class CurrentPriceDto(
     val id: Long,
     val price: Double,
     val stationFuel: StationFuelDto,
-    val updatedAt: String
+    val updatedAt: String,
+    val demo: Boolean = false
 )
 
 data class StationFuelDto(
