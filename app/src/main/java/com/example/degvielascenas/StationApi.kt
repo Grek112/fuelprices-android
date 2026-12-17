@@ -51,8 +51,9 @@ interface StationApi {
     @PUT("api/admin/users/{id}/role")
     suspend fun adminChangeRole(@Path("id") id: Long, @Body request: AdminRoleChange)
 
-    @DELETE("api/admin/users/{id}")
-    suspend fun adminDelete(@Path("id") id: Long)
+    @POST("api/admin/users/{id}/delete")
+    suspend fun adminDeleteAccount(@Path("id") id: Long, @Body request: AdminDeleteRequest)
+
 
     @GET("api/admin/users/{id}/favorites")
     suspend fun adminFavorites(@Path("id") id: Long, @retrofit2.http.Query("page") page: Int): AdminFavoritePage

@@ -29,8 +29,12 @@ data class SelfProfileSummary(val username: String, val email: String, val role:
     val createdAt: String, val priceUpdates: Long, val favoriteStations: Long, val favoritePromotions: Long)
 data class SelfProfileEdit(val username: String, val email: String, val currentPassword: String)
 data class SelfPasswordEdit(val currentPassword: String, val newPassword: String)
+data class SelfDeleteRequest(val currentPassword: String, val confirmed: Boolean)
 
 interface AuthApi {
+    @POST("/api/auth/me/delete")
+    suspend fun deleteSelf(@Body request: SelfDeleteRequest)
+
     @GET("/api/auth/me/summary")
     suspend fun profileSummary(): SelfProfileSummary
 

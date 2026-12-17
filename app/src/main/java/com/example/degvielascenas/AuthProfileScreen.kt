@@ -59,6 +59,20 @@ fun AuthProfileScreen(
     }
 
     val scope = rememberCoroutineScope()
+    var deleteSelf by remember(currentUser?.id) { mutableStateOf(false) }
+    if (deleteSelf && currentUser != null) {
+        AccountDeletionDialog(currentUser.username, targetId = null, onDismiss = { deleteSelf = false },
+            onDeleted = {
+                deleteSelf = false
+                ApiClient.authToken = null
+                email = ""
+                password = ""
+                registering = false
+                error = null
+                message = "Konts ir dzēsts."
+                onLogout()
+            })
+    }
     var showPriceHistory by rememberSaveable(currentUser?.id) { mutableStateOf(false) }
     var showAdmin by rememberSaveable(currentUser?.id) { mutableStateOf(false) }
     var adminCatalog by rememberSaveable(currentUser?.id) { mutableStateOf(0) }
@@ -144,6 +158,10 @@ fun AuthProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Izrakstīties")
+            }
+            OutlinedButton(onClick = { deleteSelf = true }, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text("Dzēst savu kontu")
             }
 
         } else {

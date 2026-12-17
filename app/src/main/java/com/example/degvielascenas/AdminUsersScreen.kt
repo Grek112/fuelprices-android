@@ -65,7 +65,7 @@ fun AdminUsersScreen(viewer: AuthUserDto, onBack: () -> Unit) {
         item {
             TextButton(onClick = onBack) { Text("← Profils") }
             Text("Lietotāju pārvaldība", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Reģistrētie konti", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Aktīvie lietotāju konti", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
             OutlinedTextField(search, { search = it }, label = { Text("Vārds vai e-pasts") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -101,16 +101,13 @@ private fun AdminUserDetail(viewer: AuthUserDto, user: AdminUserItem, onBack: ()
     var history by remember(user.id) { mutableStateOf(false) }
     var edit by remember(user.id) { mutableStateOf(false) }
     var changeRole by remember(user.id) { mutableStateOf(false) }
-    var delete by remember(user.id) { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
+    var deleting by remember(user.id) { mutableStateOf(false) }
     var activity by remember(user.id) { mutableStateOf(false) }
     var page by remember(user.id) { mutableStateOf(0) }
     var revision by remember { mutableStateOf(0) }
     var favorites by remember(user.id, activity, page, revision) { mutableStateOf<AdminFavoritePage?>(null) }
     var error by remember(user.id, activity, page, revision) { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    BackHandler { if (history) history = false else if (!deleting) onBack() }
+    BackHandler { if (history) history = false else onBack() }
     LaunchedEffect(user.id, activity, page, revision) {
         try { favorites = if (activity) ApiClient.stationApi.adminFavoriteActivity(user.id, page) else ApiClient.stationApi.adminFavorites(user.id, page) }
         catch (e: CancellationException) { throw e }
@@ -119,15 +116,8 @@ private fun AdminUserDetail(viewer: AuthUserDto, user: AdminUserItem, onBack: ()
     if (history) { ProfilePriceHistoryScreen(viewer, onBack = { history = false }, targetUser = user); return }
     if (changeRole) AdminRoleDialog(user, onDismiss = { changeRole = false }, onSaved = { changeRole = false; onChanged() })
     if (edit) AdminEditDialog(user, onDismiss = { edit = false }, onSaved = { edit = false; onChanged() })
-    if (delete) AlertDialog(onDismissRequest = { if (!deleting) delete = false }, title = { Text("Dzēst kontu?") },
-        text = { Column { Text("Tiks dzēsts konts un tā izlase. Cenu vēsture tiks saglabāta bez autora."); deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) } } },
-        confirmButton = { TextButton(enabled = !deleting, onClick = { deleting = true; deleteError = null; scope.launch {
-            try { ApiClient.stationApi.adminDelete(user.id); delete = false; onChanged() }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { deleteError = adminError(e) }
-            finally { deleting = false }
-        } }) { Text(if (deleting) "Dzēš..." else "Dzēst", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(enabled = !deleting, onClick = { delete = false }) { Text("Atcelt") } })
+    if (deleting) AccountDeletionDialog(user.username, targetId = user.id,
+        onDismiss = { deleting = false }, onDeleted = { deleting = false; onChanged() })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TextButton(onClick = onBack) { Text("← Lietotāji") }
@@ -144,7 +134,12 @@ private fun AdminUserDetail(viewer: AuthUserDto, user: AdminUserItem, onBack: ()
         }
         if (user.role == "REPORTER") item {
             Button(onClick = { edit = true }, modifier = Modifier.fillMaxWidth()) { Text("Rediģēt kontu / mainīt paroli") }
-            OutlinedButton(onClick = { deleteError = null; delete = true }, modifier = Modifier.fillMaxWidth()) { Text("Dzēst kontu", color = MaterialTheme.colorScheme.error) }
+        }
+        if (user.id != viewer.id) item {
+            OutlinedButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text("Dzēst kontu")
+            }
         }
         item {
             ElevatedCard(onClick = { history = true }, modifier = Modifier.fillMaxWidth()) {
